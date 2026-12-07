@@ -30,6 +30,16 @@ module Plod
           line('template <typename M> auto firstKey(const M& m) { return m.begin()->first; }')
           line('template <typename M> auto firstValue(const M& m) { return m.begin()->second; }')
           line('template <typename M> void eraseFirst(M& m) { m.erase(m.begin()); }')
+        end
+        line('}')
+        line('#endif')
+        line('')
+        return if @target.register_backend == 'portable'
+
+        line('#ifndef PROTEA_PLOD_GEM5_HELPERS')
+        line('#define PROTEA_PLOD_GEM5_HELPERS')
+        line('namespace protea {')
+        indent do
           line('template <typename C> uint32_t loadWord(C& cp, const std::string& key) {')
           indent { line('uint32_t value; paramIn(cp, key, value); return value;') }
           line('}')

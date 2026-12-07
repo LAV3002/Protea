@@ -19,9 +19,15 @@ So every ruby tool or script can be run using `bundle exec`, for example:
 bundle exec ruby tools/some_tool.rb
 ```
 
+### Ruby UART in gem5
 
+The build publishes `m5.objects.ProteaUart8250`. Add a Ruby file under `lib/Devices/`
+with the same MMIO, serial, IRQ and time interfaces to publish another device of
+this kind. The build discovers it automatically. The configuration of the board
+selects the device type and supplies the PIO address, terminal and platform.
 
-Tests
------
+See the [UART test guide](tests/DeviceTests/README.md) for the portable model check
+and the gem5 TX, RX and PLIC test.
 
-
+See [the integration plan](docs/gem5-integration-plan.md) for the interface contracts
+and artifact layout.

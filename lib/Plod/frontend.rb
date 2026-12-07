@@ -7,6 +7,7 @@ require_relative 'types'
 require_relative 'body'
 require_relative 'decl'
 require_relative 'checkpoint'
+require_relative 'device_interfaces'
 
 module Plod
   class Frontend
@@ -15,14 +16,14 @@ module Plod
     def initialize
       @program = IR::Program.new(path: nil, devices: [], components: [], objects: {}, functions: {})
       @diag = DiagnosticBag.new
-      @components = {}
+      @components = DeviceInterfaces::COMPONENTS.dup
       @file_env = Env.new
       @blocks = {}.compare_by_identity
     end
 
-    def self.load_file(path)
+    def self.load_file(path, interfaces_only: false)
       frontend = new
-      frontend.load_file(path)
+      frontend.load_source(File.read(path), path.to_s, interfaces_only: interfaces_only)
       frontend
     end
 
@@ -36,12 +37,16 @@ module Plod
       load_source(File.read(path), path.to_s)
     end
 
-    def load_source(source, path)
+    def load_source(source, path, interfaces_only: false)
       @program.path = path
       notice = source[/^# PLOD source notice begin\n(.*?)^# PLOD source notice end/m, 1]
       @program.notice = notice.lines.map { |l| l.sub(/^# /, '') }.join.chomp if notice
       file_context = FileContext.new(self)
       safely(path) { file_context.instance_eval(source, path) }
+      if interfaces_only
+        @program.devices.select! { |device| device.interfaces || device.timers }
+        return @program if @program.devices.empty?
+      end
       evaluate_program!
       @program
     end
@@ -180,6 +185,11 @@ module Plod
       device.consts.each { |c| env.define_local(c.name, c.type) }
       device.enums.each { |e| env.define(e.name, Binding.new(:enum, e)) }
       device.methods.each { |m| env.define(m.name, Binding.new(:fn, m)) }
+      (device.interfaces || []).each do |interface|
+        type = DeviceInterfaces.receiver_type(interface)
+        env.define_local(interface.name, type) if type
+      end
+      (device.timers || []).each { |timer| env.define_local(timer.name, DeviceInterfaces.timer_type) }
       env.define(:__this__, Binding.new(:self, IR::SelfRef.new(subject: :device, type: nil, loc: device.loc)))
       env
     end

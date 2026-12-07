@@ -65,9 +65,11 @@ module Plod
 
       def validate!(path)
         where = "target #{path || name}"
-        raise Plod::Error, "#{where}: 'base' is required" if @base.nil? || @base.empty?
-        raise Plod::Error, "#{where}: 'base' must be a string" unless @base.is_a?(String)
-        unless %w[legacy gem5_bank word custom].include?(@register_backend)
+        if @register_backend != 'portable'
+          raise Plod::Error, "#{where}: 'base' is required" if @base.nil? || @base == ''
+          raise Plod::Error, "#{where}: 'base' must be a string" unless @base.is_a?(String)
+        end
+        unless %w[legacy gem5_bank word custom portable].include?(@register_backend)
           raise Plod::Error, "#{where}: unknown register_backend '#{@register_backend}'"
         end
         return if @namespace.match?(/\A[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\z/)

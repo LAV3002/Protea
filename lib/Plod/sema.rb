@@ -3,6 +3,7 @@
 require_relative 'ir'
 require_relative 'types'
 require_relative 'diagnostics'
+require_relative 'device_interfaces'
 
 module Plod
   class Checker
@@ -13,7 +14,7 @@ module Plod
     def initialize(program)
       @program = program
       @diag = DiagnosticBag.new
-      @components = program.components.to_h { |c| [c.name, c] }
+      @components = DeviceInterfaces::COMPONENTS.merge(program.components.to_h { |c| [c.name, c] })
       @objects = program.objects
       @functions = program.functions
     end
@@ -88,6 +89,7 @@ module Plod
     def check_device(device)
       check_device_names(device)
       check_ports(device)
+      check_device_interfaces(device)
       device.fields.each { |field| check_callable_initializer(field) }
       (device.bit_unions || []).each { |union| check_bit_union(union) }
       device.registers.each { |r| check_register(device, r) }
@@ -134,6 +136,25 @@ module Plod
       device.enums.each { |e| register_name_clash(names, e.name, 'enum', e) }
       device.methods.each { |m| register_name_clash(names, m.name, 'method', m) }
       (device.bit_unions || []).each { |union| register_name_clash(names, union.name, 'bit union', union) }
+      (device.interfaces || []).each { |port| register_name_clash(names, port.name, 'interface', port) }
+      (device.timers || []).each { |timer| register_name_clash(names, timer.name, 'timer', timer) }
+    end
+
+    def check_device_interfaces(device)
+      interfaces = device.interfaces || []
+      timers = device.timers || []
+      if !timers.empty? && interfaces.count { |port| port.interface == :time } != 1
+        error('named timers require one Time interface', timers.first)
+      end
+
+      (interfaces + timers).each do |entry|
+        next unless entry.handler
+
+        method = device.methods.find { |candidate| candidate.name == entry.handler }
+        next if method && !method.abstract && method.args.empty? && method.ret_type.nil?
+
+        error("handler '#{entry.handler}' must be a defined method taking no arguments and returning void", entry)
+      end
     end
 
     def register_name_clash(names, name, what, node)
@@ -420,6 +441,11 @@ module Plod
       device.methods.each { |m| env[m.name] = [:fn, m] }
       @objects.each { |n, t| env[n] = [:var, t] }
       @functions.each { |n, m| env[n] = [:fn, m] }
+      (device.interfaces || []).each do |port|
+        type = DeviceInterfaces.receiver_type(port)
+        env[port.name] = [:interface, type] if type
+      end
+      (device.timers || []).each { |timer| env[timer.name] = [:timer, DeviceInterfaces.timer_type] }
       env
     end
 
@@ -440,7 +466,7 @@ module Plod
       when :assign
         target_t = ctx.expr_type(stmt.target)
         value_t = ctx.expr_type(stmt.value)
-        check_assignable(stmt, stmt.target, target_t)
+        check_assignable(stmt, stmt.target, ctx)
         check_compat(value_t, target_t, stmt.value,
                      "assignment to #{describe(stmt.target)} of type #{target_t&.name || '?'}")
       when :exprstmt
@@ -514,9 +540,12 @@ module Plod
       nil
     end
 
-    def check_assignable(stmt, target, _type)
+    def check_assignable(stmt, target, ctx)
       case target.kind
-      when :var, :regfield, :self, :getelem, :getfield
+      when :var
+        kind = ctx.lookup(target.name)&.first
+        error("cannot assign to #{kind} '#{target.name}'", stmt) if %i[interface timer].include?(kind)
+      when :regfield, :self, :getelem, :getfield
         nil
       else
         error("cannot assign to #{target.kind} expression", stmt)

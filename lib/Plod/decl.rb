@@ -249,6 +249,45 @@ module Plod
       )
     end
 
+    def Mmio(**options)
+      size = options[:Size]
+      unless options.keys == [:Size] && size.is_a?(Integer) && size.positive? && size < (1 << 64)
+        raise Plod::Error.new('Mmio Size must be a positive 64-bit byte count', Loc.capture)
+      end
+
+      declare_interface(:mmio, :mmio, size: size)
+    end
+
+    def Serial(name, **options)
+      declare_interface(:serial, name, handler: callback_option(options, :OnReceive))
+    end
+
+    def IrqLine(name)
+      declare_interface(:irq_line, name)
+    end
+
+    def Time(name)
+      declare_interface(:time, name)
+    end
+
+    def Timer(name, **options)
+      handler = callback_option(options, :Handler)
+      (@decl.timers ||= []) << IR::TimerDecl.new(name: name.to_sym, handler: handler, loc: Loc.capture)
+      nil
+    end
+
+    private def declare_interface(interface, name, **options)
+      (@decl.interfaces ||= []) << IR::InterfaceDecl.new(name: name.to_sym, interface: interface,
+                                                         loc: Loc.capture, **options)
+      nil
+    end
+
+    private def callback_option(options, key)
+      return options[key] if options.keys == [key] && options[key].is_a?(Symbol)
+
+      raise Plod::Error.new("expected #{key}: :handler_name", Loc.capture)
+    end
+
     def Register(name, **kwargs, &block)
       check_dup(@decl.registers.map(&:name), name, 'register')
       size = kwargs.delete(:Size)

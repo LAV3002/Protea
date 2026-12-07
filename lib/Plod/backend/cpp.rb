@@ -49,7 +49,7 @@ module Plod
         line("namespace #{@target.namespace} {")
         @target.declarations.lines.each { |l| line(l.chomp) }
         line('')
-        emit_type_structs(Types::Named.new(@target.base))
+        emit_type_structs(Types::Named.new(@target.base)) if @target.base
         @device.fields.map(&:type).uniq.each { |t| emit_type_structs(t) }
         device_class
         line('}')
@@ -148,8 +148,9 @@ module Plod
           line('template <typename BVTD, typename BVTS>')
           line('void _insert(BVTD& dest, uint32_t lsb, uint32_t size, BVTS src) {')
           indent do
-            line('BVTD cleaner = ~((((BVTD)1 << size) - 1) << lsb);')
-            line('BVTD data = ((BVTD)src & (((BVTD)1 << size) - 1)) << lsb;')
+            line('BVTD mask = size >= sizeof(BVTD) * 8 ? static_cast<BVTD>(~BVTD{0}) : ((BVTD)1 << size) - 1;')
+            line('BVTD cleaner = ~(mask << lsb);')
+            line('BVTD data = ((BVTD)src & mask) << lsb;')
             line('dest &= cleaner;')
             line('dest |= data;')
           end
@@ -158,7 +159,8 @@ module Plod
           line('template <typename BVT>')
           line('BVT _extract(BVT op, uint32_t lsb, uint32_t size) {')
           indent do
-            line('return (op >> lsb) & (((BVT)1 << size) - 1);')
+            line('BVT mask = size >= sizeof(BVT) * 8 ? static_cast<BVT>(~BVT{0}) : ((BVT)1 << size) - 1;')
+            line('return (op >> lsb) & mask;')
           end
           line('}')
         end
@@ -301,6 +303,10 @@ module Plod
       end
 
       def field_decl(f)
+        if @target.register_backend == 'portable' && !f.abstract && f.init_args.empty?
+          return "#{cpp_type(f.type)} #{f.name}{};"
+        end
+
         return "#{cpp_type(f.type)} #{f.name};" if f.abstract || f.init_args.empty?
         return "#{cpp_type(f.type)} #{f.name} = #{init_args(f)};" if f.type.is_a?(Types::Callable)
 
@@ -339,7 +345,8 @@ module Plod
         raise Plod::Error, 'runtime Layout requires the gem5_bank register backend' if reg.layout
 
         if reg.banked?
-          "std::array<#{int_type(reg.size * 8)}, #{reg.seqn}> #{reg.name};"
+          init = '{}' if @target.register_backend == 'portable'
+          "std::array<#{int_type(reg.size * 8)}, #{reg.seqn}> #{reg.name}#{init};"
         else
           "#{int_type(reg.size * 8)} #{reg.name} = 0;"
         end
@@ -590,10 +597,10 @@ module Plod
       end
 
       def emit_if(node)
-        line("if (#{expr(node.cond)}) {")
+        line("if (#{condition_expr(node.cond)}) {")
         indent { node.then_body.each { |s| stmt(s) } }
         node.elsif_list.each do |cond, body|
-          line("} else if (#{expr(cond)}) {")
+          line("} else if (#{condition_expr(cond)}) {")
           indent { body.each { |s| stmt(s) } }
         end
         if node.else_body
@@ -601,6 +608,15 @@ module Plod
           indent { node.else_body.each { |s| stmt(s) } }
         end
         line('}')
+      end
+
+      def condition_expr(node)
+        value = expr(node)
+        if @target.register_backend == 'portable' && node.kind == :binop
+          return value.delete_prefix('(').delete_suffix(')')
+        end
+
+        value
       end
 
       def register_operand(node)
