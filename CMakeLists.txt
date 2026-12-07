@@ -8,12 +8,13 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
                PROPERTY VALUE "${CMAKE_BINARY_DIR}/install")
 endif()
 
-find_package(Ruby 3.4.8 EXACT REQUIRED)
+find_package(Ruby REQUIRED)
 
 include(cmake/Bundler.cmake)
 include(cmake/CompilerOptions.cmake)
 include(cmake/CPM.cmake)
 include(cmake/dependencies.cmake)
+include(cmake/Gem5.cmake)
 
 add_subdirectory(lib)
 add_subdirectory(sim_lib)
