@@ -27,6 +27,15 @@ shared:
     base: BasicPioDevice
     ctor_base_args: params, params.pio_size
 
+bindings:
+  serial_mmio:
+    interfaces: [mmio, serial, irq_line, time]
+    python_base: m5.objects.Uart.Uart
+    cxx_base: gem5::Uart
+    adapter: serial_mmio
+    params:
+      pio_size: {type: Addr, from: mmio.size, description: "Size of the MMIO range"}
+
 targets:
   gem5_clint:
     <<: *legacy_pio
@@ -114,7 +123,7 @@ targets:
 
   gem5_uart:
     <<: *legacy_pio
-    devices: [Uart8250, ns16550]
+    devices: [ns16550]
     env: {ns: sim_clock::as_int::ns}
     includes:
       [<array>, <cstring>, <functional>, <string>, dev/io_device.hh, dev/platform.hh, dev/serial/uart.hh,
