@@ -60,9 +60,14 @@ if(NOT PROTEA_SCONS_EXECUTABLE)
   set(PROTEA_SCONS_EXECUTABLE scons)
 endif()
 set(PROTEA_GEM5_JOBS 2 CACHE STRING "Number of parallel SCons jobs for gem5")
+option(PROTEA_GEM5_TEST_SERIAL "Include the in-process serial terminal for bare-metal tests" OFF)
+set(protea_gem5_build_extras "${protea_gem5_extras}")
+if(PROTEA_GEM5_TEST_SERIAL)
+  string(APPEND protea_gem5_build_extras ":${CMAKE_SOURCE_DIR}/tests/DeviceTests/gem5_serial")
+endif()
 add_custom_target(protea_gem5_riscv
   COMMAND "${PROTEA_SCONS_EXECUTABLE}" -j "${PROTEA_GEM5_JOBS}"
-          "EXTRAS=${protea_gem5_extras}" build/RISCV/gem5.opt
+          "EXTRAS=${protea_gem5_build_extras}" build/RISCV/gem5.opt
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/_deps/gem5-src"
   USES_TERMINAL
   VERBATIM

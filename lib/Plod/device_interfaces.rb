@@ -5,13 +5,22 @@ require_relative 'types'
 
 module Plod
   module DeviceInterfaces
-    TYPES = { serial: :ProteaSerial, irq_line: :ProteaIrqLine, time: :ProteaTime }.freeze
+    TYPES = {
+      serial: :ProteaSerial, irq_line: :ProteaIrqLine, time: :ProteaTime,
+      irq_output: :ProteaIrqLines, cycle_time: :ProteaCycleTime
+    }.freeze
     CPP_TYPES = {
       'ProteaSerial' => 'protea::device::Serial',
       'ProteaIrqLine' => 'protea::device::IrqLine',
-      'ProteaTime' => 'protea::device::Time'
+      'ProteaTime' => 'protea::device::Time',
+      'ProteaIrqLines' => 'protea::device::IrqLines',
+      'ProteaCycleTime' => 'protea::device::CycleTime'
     }.freeze
-    HEADERS = { serial: 'serial.hh', irq_line: 'irq.hh', time: 'time.hh' }.freeze
+    HEADERS = {
+      serial: 'serial.hh', irq_line: 'irq.hh', time: 'time.hh',
+      irq_output: 'irq.hh', cycle_time: 'time.hh'
+    }.freeze
+    TIMER_CLOCKS = %i[time cycle_time].freeze
 
     def self.receiver_type(interface)
       name = TYPES[interface.interface]
@@ -34,8 +43,12 @@ module Plod
       ProteaSerial: component(:ProteaSerial, [[:rx_ready, BOOL], [:read_byte, BYTE],
                                            [:write_byte, nil, [[:byte, BYTE]]]]),
       ProteaIrqLine: component(:ProteaIrqLine, [[:set_level, nil, [[:asserted, BOOL]]]]),
+      ProteaIrqLines: component(:ProteaIrqLines, [[:set_level, nil, [[:context_id, timer_type], [:asserted, BOOL]]]]),
       ProteaTime: component(:ProteaTime, [[:now, NS], [:arm, nil, [[:timer, timer_type], [:delay, NS]]],
-                                        [:cancel, nil, [[:timer, timer_type]]]])
+                                        [:cancel, nil, [[:timer, timer_type]]]]),
+      ProteaCycleTime: component(:ProteaCycleTime, [[:deadline_after, NS, [[:cycles, NS]]],
+                                                  [:arm_at, nil, [[:timer, timer_type], [:deadline, NS]]],
+                                                  [:cancel, nil, [[:timer, timer_type]]]])
     }.freeze
   end
 end

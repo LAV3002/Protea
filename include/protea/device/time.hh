@@ -21,4 +21,16 @@ class Time
     virtual void cancel(TimerId timer) = 0;
 };
 
+// Absolute deadlines use an opaque, monotonically increasing clock tick.
+class CycleTime
+{
+  public:
+    using Deadline = std::uint64_t;
+
+    virtual ~CycleTime() = default;
+    virtual Deadline deadline_after(std::uint64_t cycles) const = 0;
+    virtual void arm_at(TimerId timer, Deadline deadline) = 0;
+    virtual void cancel(TimerId timer) = 0;
+};
+
 } // namespace protea::device

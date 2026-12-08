@@ -22,12 +22,18 @@ add_subdirectory(sim_gen)
 add_subdirectory(dev_gen)
 include(cmake/Gem5Integration.cmake)
 
-add_executable(protea_uart_model_test EXCLUDE_FROM_ALL tests/DeviceTests/uart8250.cc)
-target_include_directories(protea_uart_model_test PRIVATE include "${PROTEA_GEM5_GENERATED_DIR}")
-target_compile_features(protea_uart_model_test PRIVATE cxx_std_17)
-add_dependencies(protea_uart_model_test protea_gem5_generate)
-add_custom_target(protea_uart_model_check
-  COMMAND $<TARGET_FILE:protea_uart_model_test>
-  DEPENDS protea_uart_model_test
-  VERBATIM
-)
+function(protea_model_check device source)
+  set(test "protea_${device}_model_test")
+  add_executable("${test}" EXCLUDE_FROM_ALL "tests/DeviceTests/${source}")
+  target_include_directories("${test}" PRIVATE include "${PROTEA_GEM5_GENERATED_DIR}")
+  target_compile_features("${test}" PRIVATE cxx_std_17)
+  add_dependencies("${test}" protea_gem5_generate)
+  add_custom_target("protea_${device}_model_check"
+    COMMAND $<TARGET_FILE:${test}>
+    DEPENDS "${test}"
+    VERBATIM
+  )
+endfunction()
+
+protea_model_check(uart uart8250.cc)
+protea_model_check(plic plic.cc)

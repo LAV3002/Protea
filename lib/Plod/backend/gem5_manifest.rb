@@ -12,7 +12,11 @@ module Plod
   module Backend
     class Gem5Manifest
       IDENTIFIER = /\A[A-Za-z][A-Za-z0-9_]*\z/
-      ADAPTERS = { 'serial_mmio' => ['SerialMmio', 'protea/gem5/serial_mmio.hh'] }.freeze
+      ADAPTERS = {
+        'serial_mmio' => { class: 'SerialMmio', interfaces: %w[mmio serial irq_line time] },
+        'plic_mmio' => { class: 'PlicMmio', interfaces: %w[mmio irq_input irq_output cycle_time],
+                         python: 'protea_plic.py' }
+      }.freeze
 
       def self.discover(paths, target_path)
         target = Plod.yaml_load_file(target_path)
@@ -39,8 +43,9 @@ module Plod
         headers = models.flat_map { |model| model.fetch(:headers) }.uniq.sort.map do |header|
           { source: "include/#{header}", destination: header }
         end
-        headers += models.map { |model| model.fetch(:adapter_header) }.uniq.sort.map do |header|
-          { source: "integrations/gem5/#{header}", destination: header }
+        headers += models.flat_map { |model| model.values_at(:adapter_header, :python_helper).compact }
+                         .uniq.sort.map do |file|
+          { source: "integrations/gem5/#{file}", destination: file }
         end
         { models: models, generated: generated, headers: headers }
       end
@@ -60,14 +65,16 @@ module Plod
 
         rule = matches.values.first
         adapter = rule.fetch('adapter')
-        adapter_class, adapter_header = ADAPTERS.fetch(adapter) do
+        binding = ADAPTERS.fetch(adapter) do
           raise Plod::Error, "#{device.loc}: unknown gem5 adapter '#{adapter}'"
         end
-        if adapter == 'serial_mmio' && signature != %w[mmio serial irq_line time].tally
-          raise Plod::Error, "#{device.loc}: serial_mmio expects one MMIO, Serial, IrqLine and Time interface"
+        unless signature == binding.fetch(:interfaces).tally
+          raise Plod::Error, "#{device.loc}: #{adapter} expects #{binding.fetch(:interfaces).join(', ')}"
         end
-        if device.ctor && !device.ctor.args.empty?
-          raise Plod::Error, "#{device.loc}: the gem5 adapter cannot supply Ruby constructor arguments"
+        expected = rule.fetch('constructor', {}).to_a
+        args = (device.ctor&.args || []).map { |arg, type| [arg.to_s, type.name.upcase] }
+        unless args == expected
+          raise Plod::Error, "#{device.loc}: #{adapter} constructor expects #{expected.map { |pair| pair.join(': ') }.join(', ')}"
         end
 
         basename = name.gsub(/([A-Z]+)([A-Z][a-z])/, '\\1_\\2').gsub(/([a-z0-9])([A-Z])/, '\\1_\\2').downcase
@@ -79,10 +86,12 @@ module Plod
         end
         headers = ports.filter_map { |port| DeviceInterfaces::HEADERS[port.interface] }
                        .map { |header| "protea/device/#{header}" }
+        headers << 'protea/device/mmio_layout.hh' if device.registers.any?(&:layout)
         {
           name: name, source: path, python_type: python_type, python_base: rule.fetch('python_base'),
           cxx_class: "gem5::#{python_type}", cxx_base: rule.fetch('cxx_base'),
-          adapter_class: adapter_class, adapter_header: adapter_header, model_header: model_header,
+          adapter_class: binding.fetch(:class), adapter_header: "protea/gem5/#{adapter}.hh",
+          python_helper: binding[:python], model_header: model_header,
           wrapper_header: wrapper_header, outputs: outputs, headers: headers,
           params: resolve_params(rule.fetch('params', {}), ports, device.loc)
         }
@@ -90,15 +99,23 @@ module Plod
 
       def self.resolve_params(parameters, ports, loc)
         parameters.map do |name, param|
-          interface, attribute = param.fetch('from').split('.', 2)
-          value = ports.find { |port| port.interface.to_s == interface }&.[](attribute)
-          unless IDENTIFIER.match?(name) && IDENTIFIER.match?(param.fetch('type')) && value.is_a?(Integer)
-            raise Plod::Error, "#{loc}: invalid gem5 parameter '#{name}' from '#{param['from']}'"
+          type = param.fetch('type')
+          origin = param['from']
+          value = param['default']
+          if origin
+            interface, attribute = origin.split('.', 2)
+            port = ports.find { |entry| entry.interface.to_s == interface }
+            value = port[attribute] if port && attribute && port.members.include?(attribute.to_sym)
+          end
+          if !IDENTIFIER.match?(name) || !IDENTIFIER.match?(type) ||
+             (origin && (param.key?('default') || value.nil?)) ||
+             (param['inherited'] && value.nil?) ||
+             (!value.nil? && !(type == 'String' ? value.is_a?(String) : value.is_a?(Integer)))
+            raise Plod::Error, "#{loc}: invalid gem5 parameter '#{name}'"
           end
 
-          { name: name, type: param.fetch('type'), value: value, description: param.fetch('description') }
-        rescue NameError, TypeError
-          raise Plod::Error, "#{loc}: invalid gem5 parameter source '#{param['from']}'"
+          { name: name, type: type, value: value, description: param.fetch('description'),
+            inherited: param['inherited'] }
         end
       end
 
@@ -137,11 +154,14 @@ module Plod
       end
 
       def scons_registration
+        helpers = @models.filter_map { |model| model[:python_helper] }.uniq.map do |file|
+          "PySource('m5.objects', '#{file}')"
+        end
         entries = @models.map do |model|
           name = model.fetch(:python_type)
           "SimObject('#{name}.py', sim_objects=['#{name}'])"
         end
-        (["Import('*')", ''] + entries).join("\n") + "\n"
+        (["Import('*')", ''] + helpers + entries).join("\n") + "\n"
       end
 
       def write(path, content)

@@ -143,17 +143,24 @@ module Plod
     def check_device_interfaces(device)
       interfaces = device.interfaces || []
       timers = device.timers || []
-      if !timers.empty? && interfaces.count { |port| port.interface == :time } != 1
-        error('named timers require one Time interface', timers.first)
+      interfaces.group_by(&:interface).each do |kind, entries|
+        error("duplicate #{kind} interface", entries.last) if entries.size > 1
+      end
+      clocks = interfaces.select { |port| DeviceInterfaces::TIMER_CLOCKS.include?(port.interface) }
+      if clocks.size > 1 || (!timers.empty? && clocks.empty?)
+        error('named timers require one Time or CycleTime interface', timers.first || clocks.last)
       end
 
       (interfaces + timers).each do |entry|
         next unless entry.handler
 
         method = device.methods.find { |candidate| candidate.name == entry.handler }
-        next if method && !method.abstract && method.args.empty? && method.ret_type.nil?
+        irq_input = entry.is_a?(IR::InterfaceDecl) && entry.interface == :irq_input
+        expected = irq_input ? [DeviceInterfaces.timer_type, DeviceInterfaces::BOOL] : []
+        next if method && !method.abstract && method.args.map(&:last) == expected && method.ret_type.nil?
 
-        error("handler '#{entry.handler}' must be a defined method taking no arguments and returning void", entry)
+        args = irq_input ? 'B32 and Bool arguments' : 'no arguments'
+        error("handler '#{entry.handler}' must be a defined method taking #{args} and returning void", entry)
       end
     end
 
@@ -326,8 +333,15 @@ module Plod
 
     def check_ctor(device)
       ctor = device.ctor
+      device.fields.select(&:config).each do |field|
+        init = ctor&.inits&.find { |entry| entry.field == field.name }
+        unless field.type.numeric? && init && init.args.one?
+          error("Config '#{field.name}' requires a numeric type and a constructor initializer", field)
+        end
+      end
       return if ctor.nil?
 
+      ctx = callable_context(device_env(device), ctor.args)
       field_names = device.fields.map(&:name)
       ctor.inits.each do |init|
         unless field_names.include?(init.field)
@@ -336,11 +350,16 @@ module Plod
         end
         field = device.fields.find { |f| f.name == init.field }
         error("Init of abstract field '#{init.field}' is not allowed", init) if field.abstract
+        if field.config && init.args.one?
+          value = init.args.first
+          check_compat(ctx.expr_type(value), field.type, value, "initializer for Config '#{field.name}'")
+        end
       end
       inited = ctor.inits.map(&:field).tally
       inited.each do |name, count|
         error("field '#{name}' initialized twice in constructor of #{device.name}", ctor) if count > 1
       end
+      check_body(ctor.validation || [], callable_context(device_env(device), ctor.args))
       check_body(ctor.body, callable_context(device_env(device), ctor.args))
     end
 
@@ -435,7 +454,7 @@ module Plod
       env = {}
       env[:__this__] = [:self, Types::Named.new(device.name)]
       device.registers.each { |r| env[r.name] = [:reg, r] }
-      device.fields.each { |f| env[f.name] = [:field, f.type] }
+      device.fields.each { |f| env[f.name] = [f.config ? :config : :field, f.type] }
       device.consts.each { |c| env[c.name] = [:const, c.type] }
       device.enums.each { |e| env[e.name] = [:enum, e] }
       device.methods.each { |m| env[m.name] = [:fn, m] }
@@ -513,6 +532,8 @@ module Plod
         check_compat(vt, elem_t, stmt.value, "element assignment of type #{elem_t&.name || '?'}")
       when :initcall
         stmt.args.each { |a| ctx.expr_type(a) }
+      when :require
+        error('Require expects a boolean condition', stmt) unless ctx.expr_type(stmt.cond)&.boolean?
       else
         ctx.expr_type(stmt)
       end
@@ -544,7 +565,7 @@ module Plod
       case target.kind
       when :var
         kind = ctx.lookup(target.name)&.first
-        error("cannot assign to #{kind} '#{target.name}'", stmt) if %i[interface timer].include?(kind)
+        error("cannot assign to #{kind} '#{target.name}'", stmt) if %i[interface timer config const].include?(kind)
       when :regfield, :self, :getelem, :getfield
         nil
       else

@@ -268,7 +268,8 @@ module Plod
         end
 
         @device.consts.each do |c|
-          line("#{cpp_type(c.type)} #{c.name} = #{const_value(c)};")
+          qualifier = @target.register_backend == 'portable' ? 'const ' : ''
+          line("#{qualifier}#{cpp_type(c.type)} #{c.name} = #{const_value(c)};")
         end
         line('') unless @device.consts.empty?
 
@@ -303,6 +304,8 @@ module Plod
       end
 
       def field_decl(f)
+        return "const #{cpp_type(f.type)} #{f.name};" if f.config
+
         if @target.register_backend == 'portable' && !f.abstract && f.init_args.empty?
           return "#{cpp_type(f.type)} #{f.name}{};"
         end
@@ -342,7 +345,11 @@ module Plod
 
           return "#{type} #{reg.name}{\"#{reg.name}\", 0};"
         end
-        raise Plod::Error, 'runtime Layout requires the gem5_bank register backend' if reg.layout
+        if reg.layout
+          return "#{cpp_type(reg.storage_type)} #{reg.name};" if @target.register_backend == 'portable'
+
+          raise Plod::Error, 'runtime Layout requires the gem5_bank or portable register backend'
+        end
 
         if reg.banked?
           init = '{}' if @target.register_backend == 'portable'
@@ -419,6 +426,8 @@ module Plod
 
       def emit_ctor
         ctor = @device.ctor
+        raise Plod::Error, 'constructor Validate requires the portable backend' if ctor&.validation
+
         base_init = "#{@target.base}(#{@target.ctor_base_args})"
         init_list = ctor ? ctor.inits.map { |i| "#{i.field}(#{cpp_args(i.args)})" } : []
         init_list.push('_registerBank(params.name, pioAddr)') if bank_backend?

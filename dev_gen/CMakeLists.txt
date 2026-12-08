@@ -2,6 +2,7 @@ project(protea_devgen)
 
 file(GLOB_RECURSE PROTEA_PLOD_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/lib/Plod/*.rb")
+set(plod "${Ruby_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/exe/plod")
 
 set(PROTEA_DEVGEN_DEVICES Clint ns16550 Plic MmioVirtIO
     I8042 I82094AA I8237 I8254 I8259)
@@ -14,11 +15,12 @@ foreach(dev ${PROTEA_DEVGEN_DEVICES})
   endif()
   add_custom_command(
     OUTPUT ${dev}.hh
-    COMMAND ${BUNDLE_PATH} exec ruby ${CMAKE_SOURCE_DIR}/exe/plod build
+    COMMAND ${plod} build
             ${CMAKE_SOURCE_DIR}/lib/Devices/${dev_src}.rb
             -d ${dev}
             -o ${CMAKE_CURRENT_BINARY_DIR}/${dev}.hh
     DEPENDS ${CMAKE_SOURCE_DIR}/lib/Devices/${dev_src}.rb
+            ${CMAKE_SOURCE_DIR}/exe/plod
             ${CMAKE_SOURCE_DIR}/targets/gem5.yaml
             ${CMAKE_SOURCE_DIR}/lib/Plod.rb
             ${PROTEA_PLOD_SOURCES}
@@ -42,7 +44,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 set(generated_dir "${CMAKE_CURRENT_BINARY_DIR}/gem5")
 set(manifest_path "${generated_dir}/manifest.json")
-set(plod "${Ruby_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/exe/plod")
 execute_process(
   COMMAND ${plod} gem5-manifest --output "${manifest_path}" ${protea_device_sources}
   COMMAND_ERROR_IS_FATAL ANY

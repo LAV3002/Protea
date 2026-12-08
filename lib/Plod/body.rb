@@ -229,7 +229,7 @@ module Plod
     def unop(op, operand)
       o = value_expr(operand)
       consume(o)
-      Expr.new(self, IR::UnOp.new(op: op, operand: o.node, type: o.node&.type, loc: loc))
+      Expr.new(self, IR::UnOp.new(op: op, operand: o.node, type: Plod::IR.node_type(o.node), loc: loc))
     end
 
     def assign(target, value)
@@ -405,6 +405,12 @@ module Plod
 
     def Literal(value)
       value_expr(value)
+    end
+
+    def Require(condition, message)
+      raise Plod::Error.new('Require expects a string message', loc) unless message.is_a?(String)
+
+      emit(IR::Require.new(cond: consume_value(condition).node, message: message, loc: loc))
     end
 
     def Let(name, type, value)
@@ -624,6 +630,14 @@ module Plod
     def Body(&block)
       body = sub_body(block)
       @ctor_decl.body = body.final_stmts
+      nil
+    end
+
+    def Validate(&block)
+      raise Plod::Error.new('Validate is only available in a device constructor', loc) if @component
+      raise Plod::Error.new('duplicate constructor Validate block', loc) if @ctor_decl.validation
+
+      @ctor_decl.validation = sub_body(block).final_stmts
       nil
     end
   end

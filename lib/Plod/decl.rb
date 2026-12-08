@@ -251,11 +251,18 @@ module Plod
 
     def Mmio(**options)
       size = options[:Size]
-      unless options.keys == [:Size] && size.is_a?(Integer) && size.positive? && size < (1 << 64)
+      unless (options.keys - %i[Size AccessWidth Reserved]).empty? &&
+             size.is_a?(Integer) && size.positive? && size < (1 << 64)
         raise Plod::Error.new('Mmio Size must be a positive 64-bit byte count', Loc.capture)
       end
+      width = options[:AccessWidth]
+      reserved = options.fetch(:Reserved, :error)
+      unless [nil, 1, 2, 4, 8].include?(width) && %i[error raz_wi].include?(reserved) &&
+             (reserved == :error || width)
+        raise Plod::Error.new('Mmio Reserved: :raz_wi requires AccessWidth: 1, 2, 4 or 8', Loc.capture)
+      end
 
-      declare_interface(:mmio, :mmio, size: size)
+      declare_interface(:mmio, :mmio, size: size, access_width: width, reserved: reserved)
     end
 
     def Serial(name, **options)
@@ -266,8 +273,20 @@ module Plod
       declare_interface(:irq_line, name)
     end
 
+    def IrqInput(name, **options)
+      declare_interface(:irq_input, name, handler: callback_option(options, :OnChange))
+    end
+
+    def IrqOutput(name)
+      declare_interface(:irq_output, name)
+    end
+
     def Time(name)
       declare_interface(:time, name)
+    end
+
+    def CycleTime(name)
+      declare_interface(:cycle_time, name)
     end
 
     def Timer(name, **options)
@@ -357,6 +376,13 @@ module Plod
       @decl.fields << IR::FieldDecl.new(
         name: name.to_sym, type: type, init_args: init_args, abstract: false, loc: Loc.capture
       )
+      nil
+    end
+
+    # Constructor-initialized, immutable geometry for portable layouts.
+    def Config(name, type)
+      Field(name, type)
+      @decl.fields.last.config = true
       nil
     end
 

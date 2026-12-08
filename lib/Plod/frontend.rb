@@ -221,7 +221,8 @@ module Plod
       enable_if = deferred(reg, :enable_if)
       return unless enable_if
 
-      ctx = BodyContext.new(self, Env.new(reg_env))
+      portable_bank = banked if device.interfaces&.any?
+      ctx = BodyContext.new(self, argument_env(reg_env, [], banked: portable_bank), banked: portable_bank)
       result = safely("enableIf of #{device.name}.#{reg.name}") { ctx.focus_eval(&enable_if) }
       stmts = ctx.final_stmts
       if result.is_a?(Expr)
