@@ -107,13 +107,16 @@ module Plod
     For = node :iter, :from, :to, :body, kind: :for
     Return = node :value, kind: :return
     InitCall = node :field, :args, kind: :initcall
+    Require = node :cond, :message, kind: :require
 
     RegFieldDecl = node :name, :lsb, :size, kind: :regfielddecl
     BitUnionDecl = node :name, :type, :fields, kind: :bituniondecl
     EnumDecl = node :name, :values, kind: :enumdecl
     ConstDecl = node :name, :type, :value, kind: :constdecl
-    FieldDecl = node :name, :type, :init_args, :abstract, :inherited, kind: :fielddecl
+    FieldDecl = node :name, :type, :init_args, :abstract, :inherited, :config, kind: :fielddecl
     PortDecl = node :name, :field, kind: :portdecl
+    InterfaceDecl = node :name, :interface, :size, :handler, :access_width, :reserved, kind: :interfacedecl
+    TimerDecl = node :name, :handler, kind: :timerdecl
     TypeAliasDecl = node :name, :type, kind: :typealiasdecl
     MethodDecl = node :name, :args, :ret_type, :body, :abstract, :const, :virtual, :override, kind: :methoddecl
     LambdaDecl = node :name, :args, :body, kind: :lambdadecl
@@ -131,7 +134,7 @@ module Plod
       end
     end
 
-    CtorDecl = node :args, :inits, :body, :base_args, kind: :ctordecl
+    CtorDecl = node :args, :inits, :body, :base_args, :validation, kind: :ctordecl
     CheckpointDecl = node :entries, kind: :checkpointdecl
     CheckpointValue = node :key, :destination, :encoding, kind: :checkpointvalue
     CheckpointRepeat = node :iter, :count, :entries, kind: :checkpointrepeat
@@ -140,7 +143,7 @@ module Plod
     CheckpointInherit = node kind: :checkpointinherit
     CheckpointHook = node :name, kind: :checkpointhook
     DeviceDecl = node :name, :registers, :methods, :fields, :enums, :consts, :lambdas, :ctor, :checkpoint, :ports,
-                      :bit_unions, kind: :devicedecl
+                      :bit_unions, :interfaces, :timers, kind: :devicedecl
     ComponentDecl = node :name, :methods, :fields, :abstract, :base, :ctor, :type_aliases, kind: :componentdecl
     class ComponentDecl
       def ancestry(components)

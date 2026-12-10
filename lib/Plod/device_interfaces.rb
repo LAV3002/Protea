@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+require_relative 'ir'
+require_relative 'types'
+
+module Plod
+  module DeviceInterfaces
+    TYPES = {
+      serial: :ProteaSerial, irq_line: :ProteaIrqLine, time: :ProteaTime,
+      irq_output: :ProteaIrqLines, cycle_time: :ProteaCycleTime
+    }.freeze
+    CPP_TYPES = {
+      'ProteaSerial' => 'protea::device::Serial',
+      'ProteaIrqLine' => 'protea::device::IrqLine',
+      'ProteaTime' => 'protea::device::Time',
+      'ProteaIrqLines' => 'protea::device::IrqLines',
+      'ProteaCycleTime' => 'protea::device::CycleTime'
+    }.freeze
+    HEADERS = {
+      serial: 'serial.hh', irq_line: 'irq.hh', time: 'time.hh',
+      irq_output: 'irq.hh', cycle_time: 'time.hh'
+    }.freeze
+    TIMER_CLOCKS = %i[time cycle_time].freeze
+
+    def self.receiver_type(interface)
+      name = TYPES[interface.interface]
+      Types::Ref.new(Types::Named.new(name)) if name
+    end
+
+    def self.timer_type = Types::Bits.new(32)
+
+    def self.component(name, signatures)
+      methods = signatures.map do |method, result, args|
+        IR::MethodDecl.new(name: method, args: args || [], ret_type: result, abstract: true)
+      end
+      IR::ComponentDecl.new(name: name, fields: [], methods: methods)
+    end
+
+    BYTE = Types::Bits.new(8)
+    NS = Types::Bits.new(64)
+    BOOL = Types::Bool.new
+    COMPONENTS = {
+      ProteaSerial: component(:ProteaSerial, [[:rx_ready, BOOL], [:read_byte, BYTE],
+                                           [:write_byte, nil, [[:byte, BYTE]]]]),
+      ProteaIrqLine: component(:ProteaIrqLine, [[:set_level, nil, [[:asserted, BOOL]]]]),
+      ProteaIrqLines: component(:ProteaIrqLines, [[:set_level, nil, [[:context_id, timer_type], [:asserted, BOOL]]]]),
+      ProteaTime: component(:ProteaTime, [[:now, NS], [:arm, nil, [[:timer, timer_type], [:delay, NS]]],
+                                        [:cancel, nil, [[:timer, timer_type]]]]),
+      ProteaCycleTime: component(:ProteaCycleTime, [[:deadline_after, NS, [[:cycles, NS]]],
+                                                  [:arm_at, nil, [[:timer, timer_type], [:deadline, NS]]],
+                                                  [:cancel, nil, [[:timer, timer_type]]]])
+    }.freeze
+  end
+end

@@ -27,6 +27,27 @@ shared:
     base: BasicPioDevice
     ctor_base_args: params, params.pio_size
 
+bindings:
+  serial_mmio:
+    interfaces: [mmio, serial, irq_line, time]
+    python_base: m5.objects.Uart.Uart
+    cxx_base: gem5::Uart
+    adapter: serial_mmio
+    params:
+      pio_size: {type: Addr, from: mmio.size, description: "Size of the MMIO range"}
+
+  plic_mmio:
+    interfaces: [mmio, irq_input, irq_output, cycle_time]
+    python_base: m5.objects.Plic.PlicBase
+    cxx_base: gem5::PlicBase
+    adapter: plic_mmio
+    constructor: {source_slots: B32, context_count: B32, output_latency: B64}
+    params:
+      pio_size: {type: Addr, from: mmio.size, inherited: true, description: "Size of the MMIO range"}
+      n_src: {type: Int, description: "Number of source slots, including reserved source 0"}
+      hart_config: {type: String, description: "Comma-separated M/S modes for successive harts"}
+      output_latency: {type: Cycles, default: 3, description: "Cycles from an output change to notification"}
+
 targets:
   gem5_clint:
     <<: *legacy_pio
@@ -114,7 +135,7 @@ targets:
 
   gem5_uart:
     <<: *legacy_pio
-    devices: [Uart8250, ns16550]
+    devices: [ns16550]
     env: {ns: sim_clock::as_int::ns}
     includes:
       [<array>, <cstring>, <functional>, <string>, dev/io_device.hh, dev/platform.hh, dev/serial/uart.hh,
