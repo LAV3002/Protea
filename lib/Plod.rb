@@ -13,6 +13,7 @@ require_relative 'Plod/frontend'
 require_relative 'Plod/sema'
 require_relative 'Plod/backend/target'
 require_relative 'Plod/backend/cpp'
+require_relative 'Plod/backend/gem5_manifest'
 require_relative 'Plod/cli'
 
 module Plod

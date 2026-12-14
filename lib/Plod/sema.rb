@@ -3,6 +3,7 @@
 require_relative 'ir'
 require_relative 'types'
 require_relative 'diagnostics'
+require_relative 'device_interfaces'
 
 module Plod
   class Checker
@@ -13,7 +14,7 @@ module Plod
     def initialize(program)
       @program = program
       @diag = DiagnosticBag.new
-      @components = program.components.to_h { |c| [c.name, c] }
+      @components = DeviceInterfaces::COMPONENTS.merge(program.components.to_h { |c| [c.name, c] })
       @objects = program.objects
       @functions = program.functions
     end
@@ -88,6 +89,7 @@ module Plod
     def check_device(device)
       check_device_names(device)
       check_ports(device)
+      check_device_interfaces(device)
       device.fields.each { |field| check_callable_initializer(field) }
       (device.bit_unions || []).each { |union| check_bit_union(union) }
       device.registers.each { |r| check_register(device, r) }
@@ -134,6 +136,52 @@ module Plod
       device.enums.each { |e| register_name_clash(names, e.name, 'enum', e) }
       device.methods.each { |m| register_name_clash(names, m.name, 'method', m) }
       (device.bit_unions || []).each { |union| register_name_clash(names, union.name, 'bit union', union) }
+      (device.interfaces || []).each { |port| register_name_clash(names, port.name, 'interface', port) }
+      (device.timers || []).each { |timer| register_name_clash(names, timer.name, 'timer', timer) }
+    end
+
+    def check_device_interfaces(device)
+      interfaces = device.interfaces || []
+      timers = device.timers || []
+      interfaces.group_by(&:interface).each do |kind, entries|
+        error("duplicate #{kind} interface", entries.last) if entries.size > 1
+      end
+      clocks = interfaces.select { |port| DeviceInterfaces::TIMER_CLOCKS.include?(port.interface) }
+      if clocks.size > 1 || (!timers.empty? && clocks.empty?)
+        error('named timers require one Time or CycleTime interface', timers.first || clocks.last)
+      end
+
+      (interfaces + timers).each do |entry|
+        next unless entry.handler
+
+        if entry.is_a?(IR::InterfaceDecl) && entry.walk_state
+          args = [Types::Ref.new(Types::Named.new(:TranslationRequest)),
+                  Types::Ref.new(Types::Named.new(entry.walk_state))]
+          [entry.handler, entry.on_read, entry.on_exchange].each_with_index do |name, index|
+            expected = index.zero? ? args : args + [DeviceInterfaces::WORD]
+            callback = device.methods.find { |m| m.name == name }
+            next if callback && !callback.abstract && !callback.ret_type && callback.args.map(&:last) == expected
+
+            signature = "Ref(TranslationRequest), Ref(#{entry.walk_state})"
+            signature += ', B64' unless index.zero?
+            error("handler '#{name}' must take #{signature} and return void", entry)
+          end
+          next
+        end
+
+        method = device.methods.find { |candidate| candidate.name == entry.handler }
+        kind = entry.is_a?(IR::InterfaceDecl) ? entry.interface : :timer
+        expected = DeviceInterfaces::HANDLER_ARGS.fetch(kind, [])
+        next if method && !method.abstract && method.args.map(&:last) == expected && method.ret_type.nil?
+
+        args = case kind
+               when :irq_input then 'B32 and Bool arguments'
+               when :translation then 'Ref(TranslationRequest) and Ref(PhysicalMemory) arguments'
+               when :invalidation then 'B64, B16, Bool and Bool arguments'
+               else 'no arguments'
+               end
+        error("handler '#{entry.handler}' must be a defined method taking #{args} and returning void", entry)
+      end
     end
 
     def register_name_clash(names, name, what, node)
@@ -305,8 +353,15 @@ module Plod
 
     def check_ctor(device)
       ctor = device.ctor
+      device.fields.select(&:config).each do |field|
+        init = ctor&.inits&.find { |entry| entry.field == field.name }
+        unless field.type.numeric? && init && init.args.one?
+          error("Config '#{field.name}' requires a numeric type and a constructor initializer", field)
+        end
+      end
       return if ctor.nil?
 
+      ctx = callable_context(device_env(device), ctor.args)
       field_names = device.fields.map(&:name)
       ctor.inits.each do |init|
         unless field_names.include?(init.field)
@@ -315,11 +370,16 @@ module Plod
         end
         field = device.fields.find { |f| f.name == init.field }
         error("Init of abstract field '#{init.field}' is not allowed", init) if field.abstract
+        if field.config && init.args.one?
+          value = init.args.first
+          check_compat(ctx.expr_type(value), field.type, value, "initializer for Config '#{field.name}'")
+        end
       end
       inited = ctor.inits.map(&:field).tally
       inited.each do |name, count|
         error("field '#{name}' initialized twice in constructor of #{device.name}", ctor) if count > 1
       end
+      check_body(ctor.validation || [], callable_context(device_env(device), ctor.args))
       check_body(ctor.body, callable_context(device_env(device), ctor.args))
     end
 
@@ -414,12 +474,17 @@ module Plod
       env = {}
       env[:__this__] = [:self, Types::Named.new(device.name)]
       device.registers.each { |r| env[r.name] = [:reg, r] }
-      device.fields.each { |f| env[f.name] = [:field, f.type] }
+      device.fields.each { |f| env[f.name] = [f.config ? :config : :field, f.type] }
       device.consts.each { |c| env[c.name] = [:const, c.type] }
       device.enums.each { |e| env[e.name] = [:enum, e] }
       device.methods.each { |m| env[m.name] = [:fn, m] }
       @objects.each { |n, t| env[n] = [:var, t] }
       @functions.each { |n, m| env[n] = [:fn, m] }
+      (device.interfaces || []).each do |port|
+        type = DeviceInterfaces.receiver_type(port)
+        env[port.name] = [:interface, type] if type
+      end
+      (device.timers || []).each { |timer| env[timer.name] = [:timer, DeviceInterfaces.timer_type] }
       env
     end
 
@@ -440,7 +505,7 @@ module Plod
       when :assign
         target_t = ctx.expr_type(stmt.target)
         value_t = ctx.expr_type(stmt.value)
-        check_assignable(stmt, stmt.target, target_t)
+        check_assignable(stmt, stmt.target, ctx)
         check_compat(value_t, target_t, stmt.value,
                      "assignment to #{describe(stmt.target)} of type #{target_t&.name || '?'}")
       when :exprstmt
@@ -487,6 +552,8 @@ module Plod
         check_compat(vt, elem_t, stmt.value, "element assignment of type #{elem_t&.name || '?'}")
       when :initcall
         stmt.args.each { |a| ctx.expr_type(a) }
+      when :require
+        error('Require expects a boolean condition', stmt) unless ctx.expr_type(stmt.cond)&.boolean?
       else
         ctx.expr_type(stmt)
       end
@@ -514,9 +581,12 @@ module Plod
       nil
     end
 
-    def check_assignable(stmt, target, _type)
+    def check_assignable(stmt, target, ctx)
       case target.kind
-      when :var, :regfield, :self, :getelem, :getfield
+      when :var
+        kind = ctx.lookup(target.name)&.first
+        error("cannot assign to #{kind} '#{target.name}'", stmt) if %i[interface timer config const].include?(kind)
+      when :regfield, :self, :getelem, :getfield
         nil
       else
         error("cannot assign to #{target.kind} expression", stmt)
@@ -889,6 +959,15 @@ module Plod
           end
           next if actual.nil? || expected_type.nil?
 
+          # A mutable bit-vector reference cannot bind to a temporary or a narrower word.
+          if expected_type.ref? && !expected_type.const && expected_type.deref.bits?
+            writable = arg.kind == :var && %i[local arg field].include?(lookup(arg.name)&.first)
+            unless writable && (actual == expected_type.deref || actual == expected_type)
+              error("argument #{arg_name} of '#{method_decl.name}' requires a writable " \
+                    "B#{expected_type.deref.size} variable", arg)
+            end
+            next
+          end
           next if @checker.send(:type_matches?, actual, expected_type)
 
           error(

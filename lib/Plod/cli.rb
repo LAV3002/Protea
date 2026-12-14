@@ -23,6 +23,8 @@ module Plod
       when 'check' then cmd_check
       when 'ir' then cmd_ir
       when 'build' then cmd_build
+      when 'gem5-manifest' then cmd_gem5_manifest
+      when 'gem5-generate' then cmd_gem5_generate
       when 'targets' then cmd_targets
       when 'version', '--version', '-v' then puts Plod::VERSION
       when 'help', '--help', '-h', nil then print_help
@@ -59,6 +61,10 @@ module Plod
           check <file.rb>...      parse and type-check device descriptions
           ir <file.rb>...         print the device IR (YAML by default)
           build <file.rb>...      generate C++ headers from device descriptions
+          gem5-manifest -o FILE <file.rb>...
+                                  discover models and list gem5 build outputs
+          gem5-generate -m FILE -o DIR [-d NAME]
+                                  generate registration or one model from a manifest
           targets                 list available target descriptors
           version                 print version
 
@@ -137,8 +143,6 @@ module Plod
       merged = load_program('build')
       return 1 unless merged
 
-      targets = registry
-
       devices = merged.devices
       devices = devices.select { |d| d.name == @device_name } if @device_name
       raise Plod::Error, "device '#{@device_name}' not found" if devices.empty?
@@ -147,11 +151,51 @@ module Plod
         raise Plod::Error, '-o cannot be used with multiple devices; pass --device to select one'
       end
 
+      targets = nil
       devices.each do |device|
-        target = pick_target(targets, device)
-        write_out(Plod::Backend::Cpp.generate(merged, device, target))
+        if @target_name.nil? && (device.interfaces || device.timers)
+          write_out(Backend::CppModel.generate(merged, device))
+        else
+          targets ||= registry
+          target = pick_target(targets, device)
+          write_out(Backend::Cpp.generate(merged, device, target))
+        end
       end
       0
+    end
+
+    def cmd_gem5_manifest
+      parse_opts(@argv) do |opts|
+        opts.on('-o FILE', '--output FILE') { |value| @output = value }
+        opts.on('-t FILE', '--target FILE') { |value| @target_name = value }
+      end
+      target = @target_name || File.join(@targets_dir, 'gem5.yaml')
+      result = JSON.pretty_generate(Backend::Gem5Manifest.discover(@argv, target)) + "\n"
+      if @output
+        FileUtils.mkdir_p(File.dirname(@output))
+        File.write(@output, result) unless File.file?(@output) && File.read(@output) == result
+      else
+        puts result
+      end
+      0
+    rescue KeyError, Psych::Exception, SystemCallError => e
+      raise Plod::Error, "gem5 manifest: #{e.message}"
+    end
+
+    def cmd_gem5_generate
+      manifest = nil
+      parse_opts(@argv) do |opts|
+        opts.on('-m FILE', '--manifest FILE') { |value| manifest = value }
+        opts.on('-o DIR', '--output DIR') { |value| @output = value }
+        opts.on('-d NAME', '--device NAME') { |value| @device_name = value }
+      end
+      raise Plod::Error, 'gem5-generate requires --manifest and --output' unless manifest && @output && @argv.empty?
+
+      data = JSON.parse(File.read(manifest), symbolize_names: true)
+      Backend::Gem5Manifest.new(data).generate(@output, device: @device_name)
+      0
+    rescue KeyError, JSON::ParserError, SystemCallError => e
+      raise Plod::Error, "gem5 generation: #{e.message}"
     end
 
     def pick_target(targets, device)
