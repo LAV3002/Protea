@@ -101,3 +101,60 @@ check(<<~RUBY, 'named timers require one Time or CycleTime interface')
     Method(:on_timer) {}
   }
 RUBY
+
+check(<<~RUBY, generate: true)
+  Device(:Identity) {
+    Translation(:requests, OnRequest: :resolve)
+    Invalidation(:flush, OnInvalidate: :fence)
+    Method(:resolve, req: Ref(TranslationRequest()), memory: Ref(PhysicalMemory())) {
+      req.success(req.address)
+    }
+    Method(:fence, addr: B64(), asid: B16(), all_va: Bool(), all_asid: Bool()) {}
+  }
+RUBY
+
+check(<<~RUBY, 'Ref(TranslationRequest) and Ref(PhysicalMemory)')
+  Device(:InvalidTranslation) {
+    Translation(:requests, OnRequest: :resolve)
+    Method(:resolve, address: B64(), Ret: B64()) { Return address }
+  }
+RUBY
+
+check(<<~RUBY, 'B64, B16, Bool and Bool')
+  Device(:InvalidFence) {
+    Invalidation(:flush, OnInvalidate: :fence)
+    Method(:fence, address: B64(), asid: B16()) {}
+  }
+RUBY
+
+check(<<~RUBY, 'requires a writable B64 variable')
+  Device(:InvalidRead) {
+    Translation(:requests, OnRequest: :resolve)
+    Method(:resolve, req: Ref(TranslationRequest()), memory: Ref(PhysicalMemory())) {
+      memory.read64(req.address, 0)
+    }
+  }
+RUBY
+
+check(<<~RUBY, 'Ref(TranslationRequest), Ref(WalkState), B64')
+  Struct(:WalkState) { Field(:level, B8()) }
+  Device(:BadContinuation) {
+    Translation(:requests, State: WalkState(), OnRequest: :start,
+                OnRead: :read_done, OnCompareExchange: :update_done)
+    Method(:start, req: Ref(TranslationRequest()), state: Ref(WalkState())) {
+      req.read64(req.address)
+    }
+    Method(:read_done, req: Ref(TranslationRequest()), state: Ref(WalkState()), value: B32()) {}
+    Method(:update_done, req: Ref(TranslationRequest()), state: Ref(WalkState()), value: B64()) {}
+  }
+RUBY
+
+check(<<~RUBY, "handler 'missing_update'")
+  Struct(:WalkState) { Field(:level, B8()) }
+  Device(:MissingContinuation) {
+    Translation(:requests, State: WalkState(), OnRequest: :start,
+                OnRead: :read_done, OnCompareExchange: :missing_update)
+    Method(:start, req: Ref(TranslationRequest()), state: Ref(WalkState())) {}
+    Method(:read_done, req: Ref(TranslationRequest()), state: Ref(WalkState()), value: B64()) {}
+  }
+RUBY

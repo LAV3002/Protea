@@ -150,6 +150,8 @@ def run(args):
         objects.RiscvAtomicSimpleCPU(cpu_id=hart) for hart in range(hart_count)
     ]
     for cpu in system.cpu:
+        if args.mmu:
+            cpu.mmu = getattr(objects, args.mmu)()
         cpu.createThreads()
         cpu.createInterruptController()
         cpu.connectBus(system.bus)
@@ -197,6 +199,7 @@ if __name__ == "__m5_main__":
     parser.add_argument(
         "--device", default="ProteaUart8250", help="generated SimObject name"
     )
+    parser.add_argument("--mmu", help="MMU class for each hart (default: CPU's MMU)")
     parser.add_argument("--plic", default="Plic", help="PLIC SimObject name")
     parser.add_argument(
         "--hart-config", default="M", help="ordered PLIC contexts per hart"

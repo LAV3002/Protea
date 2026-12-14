@@ -13,6 +13,7 @@ module Plod
     class Gem5Manifest
       IDENTIFIER = /\A[A-Za-z][A-Za-z0-9_]*\z/
       ADAPTERS = {
+        'riscv_tlb' => { class: 'RiscvTlb', interfaces: %w[translation invalidation], mmu: true },
         'serial_mmio' => { class: 'SerialMmio', interfaces: %w[mmio serial irq_line time] },
         'plic_mmio' => { class: 'PlicMmio', interfaces: %w[mmio irq_input irq_output cycle_time],
                          python: 'protea_plic.py' }
@@ -30,7 +31,15 @@ module Plod
           program = load_program(path)
           program.devices.map { |device| model_description(device, path, bindings) }
         end.sort_by { |model| model.fetch(:name) }
-        %i[python_type model_header wrapper_header].each do |key|
+        exported = models.flat_map do |model|
+          model.values_at(:python_type, :mmu_type).compact.map { |name| [name, model[:source]] }
+        end
+        exported.group_by(&:first).each do |name, entries|
+          next if entries.one?
+
+          raise Plod::Error, "gem5 output '#{name}' is shared by #{entries.map(&:last).join(', ')}"
+        end
+        %i[model_header wrapper_header].each do |key|
           collision = models.group_by { |model| model.fetch(key) }.find { |_, entries| entries.size > 1 }
           next unless collision
 
@@ -46,6 +55,11 @@ module Plod
         headers += models.flat_map { |model| model.values_at(:adapter_header, :python_helper).compact }
                          .uniq.sort.map do |file|
           { source: "integrations/gem5/#{file}", destination: file }
+        end
+        if models.any? { |model| model[:mmu_type] }
+          %w[ProteaRiscvWalker.py protea/gem5/riscv_walker.hh].each do |file|
+            headers << { source: "integrations/gem5/#{file}", destination: file }
+          end
         end
         { models: models, generated: generated, headers: headers }
       end
@@ -71,6 +85,9 @@ module Plod
         unless signature == binding.fetch(:interfaces).tally
           raise Plod::Error, "#{device.loc}: #{adapter} expects #{binding.fetch(:interfaces).join(', ')}"
         end
+        if binding[:mmu] && !ports.find { |port| port.interface == :translation }.walk_state
+          raise Plod::Error, "#{device.loc}: riscv_tlb requires a resumable Translation with State"
+        end
         expected = rule.fetch('constructor', {}).to_a
         args = (device.ctor&.args || []).map { |arg, type| [arg.to_s, type.name.upcase] }
         unless args == expected
@@ -79,16 +96,18 @@ module Plod
 
         basename = name.gsub(/([A-Z]+)([A-Z][a-z])/, '\\1_\\2').gsub(/([a-z0-9])([A-Z])/, '\\1_\\2').downcase
         python_type = "Protea#{name}"
+        mmu_type = python_type if binding[:mmu]
+        python_type += 'TLB' if mmu_type
         model_header = "protea/generated/#{basename}_model.hh"
         wrapper_header = "protea/gem5/#{basename}.hh"
         outputs = [model_header, wrapper_header, "#{python_type}.py"].map do |destination|
           { file: File.basename(destination), destination: destination }
         end
-        headers = ports.filter_map { |port| DeviceInterfaces::HEADERS[port.interface] }
+        headers = ports.filter_map { |port| DeviceInterfaces::HEADERS[port.interface] }.uniq
                        .map { |header| "protea/device/#{header}" }
         headers << 'protea/device/mmio_layout.hh' if device.registers.any?(&:layout)
         {
-          name: name, source: path, python_type: python_type, python_base: rule.fetch('python_base'),
+          name: name, source: path, python_type: python_type, mmu_type: mmu_type, python_base: rule.fetch('python_base'),
           cxx_class: "gem5::#{python_type}", cxx_base: rule.fetch('cxx_base'),
           adapter_class: binding.fetch(:class), adapter_header: "protea/gem5/#{adapter}.hh",
           python_helper: binding[:python], model_header: model_header,
@@ -156,6 +175,9 @@ module Plod
       def scons_registration
         helpers = @models.filter_map { |model| model[:python_helper] }.uniq.map do |file|
           "PySource('m5.objects', '#{file}')"
+        end
+        if @models.any? { |model| model[:mmu_type] }
+          helpers << "SimObject('ProteaRiscvWalker.py', sim_objects=['ProteaRiscvWalker'])"
         end
         entries = @models.map do |model|
           name = model.fetch(:python_type)

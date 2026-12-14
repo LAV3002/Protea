@@ -10,6 +10,8 @@ module Plod
       irq_output: :ProteaIrqLines, cycle_time: :ProteaCycleTime
     }.freeze
     CPP_TYPES = {
+      'TranslationRequest' => 'protea::device::TranslationRequest',
+      'PhysicalMemory' => 'protea::device::PhysicalMemory',
       'ProteaSerial' => 'protea::device::Serial',
       'ProteaIrqLine' => 'protea::device::IrqLine',
       'ProteaTime' => 'protea::device::Time',
@@ -17,6 +19,7 @@ module Plod
       'ProteaCycleTime' => 'protea::device::CycleTime'
     }.freeze
     HEADERS = {
+      translation: 'translation.hh', invalidation: 'translation.hh',
       serial: 'serial.hh', irq_line: 'irq.hh', time: 'time.hh',
       irq_output: 'irq.hh', cycle_time: 'time.hh'
     }.freeze
@@ -39,7 +42,27 @@ module Plod
     BYTE = Types::Bits.new(8)
     NS = Types::Bits.new(64)
     BOOL = Types::Bool.new
+    WORD = Types::Bits.new(64)
+    OUTPUT_WORD = Types::Ref.new(WORD)
+    HANDLER_ARGS = {
+      irq_input: [timer_type, BOOL],
+      translation: [Types::Ref.new(Types::Named.new(:TranslationRequest)),
+                    Types::Ref.new(Types::Named.new(:PhysicalMemory))],
+      invalidation: [WORD, Types::Bits.new(16), BOOL, BOOL]
+    }.freeze
     COMPONENTS = {
+      TranslationRequest: component(:TranslationRequest, [
+        [:address, WORD], [:satp, WORD], [:status, WORD], [:privilege, BYTE],
+        [:fetch, BOOL], [:store, BOOL], [:functional, BOOL],
+        [:read64, nil, [[:address, WORD]]],
+        [:compare_exchange64, nil, [[:address, WORD], [:expected, WORD], [:desired, WORD]]],
+        [:hit, nil], [:miss, nil], [:success, nil, [[:address, WORD]]],
+        [:page_fault, nil], [:access_fault, nil], [:retry, nil]
+      ]),
+      PhysicalMemory: component(:PhysicalMemory, [
+        [:read64, BOOL, [[:address, WORD], [:value, OUTPUT_WORD]]],
+        [:compare_exchange64, BOOL, [[:address, WORD], [:expected, WORD], [:desired, WORD], [:observed, OUTPUT_WORD]]]
+      ]),
       ProteaSerial: component(:ProteaSerial, [[:rx_ready, BOOL], [:read_byte, BYTE],
                                            [:write_byte, nil, [[:byte, BYTE]]]]),
       ProteaIrqLine: component(:ProteaIrqLine, [[:set_level, nil, [[:asserted, BOOL]]]]),

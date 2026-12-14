@@ -154,12 +154,32 @@ module Plod
       (interfaces + timers).each do |entry|
         next unless entry.handler
 
+        if entry.is_a?(IR::InterfaceDecl) && entry.walk_state
+          args = [Types::Ref.new(Types::Named.new(:TranslationRequest)),
+                  Types::Ref.new(Types::Named.new(entry.walk_state))]
+          [entry.handler, entry.on_read, entry.on_exchange].each_with_index do |name, index|
+            expected = index.zero? ? args : args + [DeviceInterfaces::WORD]
+            callback = device.methods.find { |m| m.name == name }
+            next if callback && !callback.abstract && !callback.ret_type && callback.args.map(&:last) == expected
+
+            signature = "Ref(TranslationRequest), Ref(#{entry.walk_state})"
+            signature += ', B64' unless index.zero?
+            error("handler '#{name}' must take #{signature} and return void", entry)
+          end
+          next
+        end
+
         method = device.methods.find { |candidate| candidate.name == entry.handler }
-        irq_input = entry.is_a?(IR::InterfaceDecl) && entry.interface == :irq_input
-        expected = irq_input ? [DeviceInterfaces.timer_type, DeviceInterfaces::BOOL] : []
+        kind = entry.is_a?(IR::InterfaceDecl) ? entry.interface : :timer
+        expected = DeviceInterfaces::HANDLER_ARGS.fetch(kind, [])
         next if method && !method.abstract && method.args.map(&:last) == expected && method.ret_type.nil?
 
-        args = irq_input ? 'B32 and Bool arguments' : 'no arguments'
+        args = case kind
+               when :irq_input then 'B32 and Bool arguments'
+               when :translation then 'Ref(TranslationRequest) and Ref(PhysicalMemory) arguments'
+               when :invalidation then 'B64, B16, Bool and Bool arguments'
+               else 'no arguments'
+               end
         error("handler '#{entry.handler}' must be a defined method taking #{args} and returning void", entry)
       end
     end
@@ -939,6 +959,15 @@ module Plod
           end
           next if actual.nil? || expected_type.nil?
 
+          # A mutable bit-vector reference cannot bind to a temporary or a narrower word.
+          if expected_type.ref? && !expected_type.const && expected_type.deref.bits?
+            writable = arg.kind == :var && %i[local arg field].include?(lookup(arg.name)&.first)
+            unless writable && (actual == expected_type.deref || actual == expected_type)
+              error("argument #{arg_name} of '#{method_decl.name}' requires a writable " \
+                    "B#{expected_type.deref.size} variable", arg)
+            end
+            next
+          end
           next if @checker.send(:type_matches?, actual, expected_type)
 
           error(

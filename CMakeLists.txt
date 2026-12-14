@@ -37,3 +37,4 @@ endfunction()
 
 protea_model_check(uart uart8250.cc)
 protea_model_check(plic plic.cc)
+protea_model_check(mmu mmu.cc)

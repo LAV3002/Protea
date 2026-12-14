@@ -265,6 +265,26 @@ module Plod
       declare_interface(:mmio, :mmio, size: size, access_width: width, reserved: reserved)
     end
 
+    def Translation(name, **options)
+      unless options.key?(:State)
+        return declare_interface(:translation, name, handler: callback_option(options, :OnRequest))
+      end
+
+      state = options.delete(:State)
+      unless state.is_a?(Types::Named) && %i[OnRead OnCompareExchange].all? { |key| options[key].is_a?(Symbol) }
+        raise Plod::Error.new('Translation requires a named State, OnRead and OnCompareExchange handlers', Loc.capture)
+      end
+
+      read = options.delete(:OnRead)
+      exchange = options.delete(:OnCompareExchange)
+      declare_interface(:translation, name, handler: callback_option(options, :OnRequest),
+                        walk_state: state.id, on_read: read, on_exchange: exchange)
+    end
+
+    def Invalidation(name, **options)
+      declare_interface(:invalidation, name, handler: callback_option(options, :OnInvalidate))
+    end
+
     def Serial(name, **options)
       declare_interface(:serial, name, handler: callback_option(options, :OnReceive))
     end

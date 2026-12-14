@@ -7,7 +7,7 @@ module Plod
   module Backend
     class CppModel < Cpp
       ENTRY_NAMES = %i[mmio_size timer_count read_mmio write_mmio receive_serial fire_timer set_source_level
-                       save_state load_state resume_state].freeze
+                       translate Walk beginWalk resumeWalk invalidate save_state load_state resume_state].freeze
 
       def self.generate(program, device)
         new(program, device).generate
@@ -69,6 +69,7 @@ module Plod
       end
 
       def device_class
+        @interfaces.each { |port| emit_type_structs(Types::Named.new(port.walk_state)) if port.walk_state }
         line("class #{@class_name} {")
         indent do
           @receivers.each { |name, type| line("[[maybe_unused]] #{cpp_type(type)} #{name};") }
@@ -237,7 +238,56 @@ module Plod
         line('return true;')
       end
 
+      def emit_walk(port)
+        line("using Walk = device::TranslationWalk<#{port.walk_state}>;")
+        line('void beginWalk(Walk &walk) {')
+        indent do
+          line('walk.request.reset();')
+          line('walk.state = {};')
+          line("this->#{port.handler}(walk.request, walk.state);")
+        end
+        line('}')
+        line('void resumeWalk(Walk &walk, bool ok, uint64_t value) {')
+        indent do
+          line('auto &request = walk.request;')
+          line('auto operation = request.operation().operation;')
+          line('request.consume();')
+          line('if (!ok) { request.access_fault(); return; }')
+          line('if (operation == device::MemoryOperation::Read64)')
+          indent { line("this->#{port.on_read}(request, walk.state, value);") }
+          line('else')
+          indent { line("this->#{port.on_exchange}(request, walk.state, value);") }
+          line('if (request.retrying()) beginWalk(walk);')
+        end
+        line('}')
+        line('device::TranslationResult translate(const device::TranslationContext &context, device::PhysicalMemory &memory) {')
+        indent { line('return device::runTranslation(*this, context, memory);') }
+        line('}')
+      end
+
       def emit_callbacks
+        request = @interfaces.find { |port| port.interface == :translation }
+        if request&.walk_state
+          emit_walk(request)
+        elsif request
+          line('device::TranslationResult translate(const device::TranslationContext &context, device::PhysicalMemory &memory) {')
+          indent do
+            line('for (;;) {')
+            indent do
+              line('device::TranslationRequest request(context);')
+              line("this->#{request.handler}(request, memory);")
+              line('if (!request.retrying()) return request.outcome();')
+            end
+            line('}')
+          end
+          line('}')
+        end
+        fence = @interfaces.find { |port| port.interface == :invalidation }
+        if fence
+          line('void invalidate(uint64_t address, uint16_t asid, bool all_addresses, bool all_asids) {')
+          indent { line("this->#{fence.handler}(address, asid, all_addresses, all_asids);") }
+          line('}')
+        end
         serial = @interfaces.find { |port| port.interface == :serial }
         line("void receive_serial() { #{serial.handler}(); }") if serial
         irq = @interfaces.find { |port| port.interface == :irq_input }
