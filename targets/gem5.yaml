@@ -28,6 +28,16 @@ shared:
     ctor_base_args: params, params.pio_size
 
 bindings:
+  riscv_tlb:
+    interfaces: [translation, invalidation]
+    python_base: m5.objects.RiscvTLB.RiscvTLB
+    cxx_base: gem5::RiscvISA::TLB
+    adapter: riscv_tlb
+    constructor: {entries: B32}
+    params:
+      hit_latency: {type: Cycles, default: 0, description: "Extra cycles on a timing TLB hit"}
+      walk_latency: {type: Cycles, default: 0, description: "Extra cycles before each timing PTE access"}
+
   serial_mmio:
     interfaces: [mmio, serial, irq_line, time]
     python_base: m5.objects.Uart.Uart
